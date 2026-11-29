@@ -76,24 +76,31 @@ are missing):
 ```
 
 The script builds `arm64-v8a` and `x86_64` with the Android NDK against bionic
-(`--target *-linux-android`), provisioning zig 0.16 for the vendored
+(`--target *-linux-android*`), provisioning zig 0.16 for the vendored
 `libghostty-vt` and a host `cc` from nix. It needs an NDK (`ANDROID_NDK_HOME`, or
-one under `$ANDROID_HOME/ndk`). Android cannot run a statically linked musl
-build: the loader rejects a non-PIE `ET_EXEC`, requires a 64-byte-aligned TLS
-segment, and runs executables through `/system/bin/linker64`, which crashes a
-static-PIE musl binary in its second relocation pass.
+one under `$ANDROID_HOME/ndk`); the final link uses rust-lld, so the NDK's
+x86_64 clang never has to run on the build host. Android cannot run a statically
+linked musl build: the loader rejects a non-PIE `ET_EXEC`, requires a
+64-byte-aligned TLS segment, and runs executables through `/system/bin/linker64`,
+which crashes a static-PIE musl binary in its second relocation pass.
+
+The binaries link against the NDK's API 24 stubs (herdr needs `preadv64` and
+`openpty`), so the installer only places them on Android 7.0 or newer and skips
+older devices with a log message. There is no `armeabi-v7a` asset: the vendored
+libghostty-vt does build for 32-bit Android, but herdr's checked-in bindgen
+output (`crates/ghostty-vt/src/bindings.rs`) hardcodes 64-bit struct layouts, so
+32-bit needs regenerated bindings first.
 
 herdr does not target Android itself, so the script builds from a patched copy
 in `build/` (`patches/herdr-android-port.patch` treats Android as Linux and
-teaches the vendored ghostty build about the Android zig target); `HERDR_DIR` is
-never modified. There is no `armeabi-v7a` asset: zig 0.16's standard library
-does not compile for 32-bit Linux.
+teaches the vendored ghostty build about the Android zig targets); `HERDR_DIR`
+is never modified.
 
 On first launch (and after an app update) `TermuxInstaller` copies the asset for
 the first ABI the device reports to `$PREFIX/bin/herdr` at mode `0700`; a marker
 recording the ABI and the binary's content hash makes the copy a no-op when it is
-already current. Devices whose ABIs have no asset (e.g. `armeabi-v7a`) keep no
-bundled herdr. Then simply run:
+already current. Devices whose ABIs have no staged asset keep no bundled herdr.
+Then simply run:
 
 ```sh
 herdr

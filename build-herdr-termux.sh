@@ -10,7 +10,16 @@
 # ET_EXEC ("has unexpected e_type: 2"), requires a 64-byte-aligned TLS segment,
 # and loads every executable through /system/bin/linker64 (a static-PIE musl
 # binary crashes in the second relocation pass). So each ABI is built against
-# the Android NDK for *-linux-android, producing a normal bionic PIE.
+# the Android NDK for *-linux-android*, producing a normal bionic PIE.
+#
+# ABIs: arm64-v8a and x86_64. They are linked against the NDK's API 24 stubs:
+# herdr needs preadv64/openpty, which bionic only exports from Android 7.0, so
+# the installer skips older devices.
+#
+# There is no armeabi-v7a asset yet. The vendored libghostty-vt does build for
+# arm-linux-androideabi, but crates/ghostty-vt/src/bindings.rs is a checked-in
+# bindgen output with 64-bit struct layouts and "size of X" assertions, so a
+# 32-bit build fails at compile time and would need regenerated bindings.
 #
 # herdr itself does not target Android yet, and its vendored libghostty-vt only
 # knows glibc/musl/darwin/windows targets. patches/herdr-android-port.patch adds
@@ -18,9 +27,8 @@
 # builds from a patched copy in build/ and never edits HERDR_DIR.
 #
 # Requirements: rustup (the channel pinned by herdr's rust-toolchain.toml), nix
-# (for zig 0.16), and an Android NDK. On an aarch64 host the x86_64 NDK clang
-# runs through box64; point ANDROID_CLANG at a wrapper if the automatic lookup
-# does not fit.
+# (for zig 0.16), and an Android NDK. The final link uses rust-lld, so the
+# NDK's x86_64 clang is never executed and any host architecture works.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -28,6 +36,7 @@ HERDR_DIR="${HERDR_DIR:-$SCRIPT_DIR/../herdr}"
 ASSET_ROOT="$SCRIPT_DIR/app/src/main/assets/herdr"
 BUILD_DIR="$SCRIPT_DIR/build/herdr-android"
 HERDR_ABIS="${HERDR_ABIS:-arm64-v8a x86_64}"
+ANDROID_API="${ANDROID_API:-24}"
 PORT_PATCH="$SCRIPT_DIR/patches/herdr-android-port.patch"
 
 [ -f "$HERDR_DIR/Cargo.toml" ] || {
@@ -54,7 +63,7 @@ CHANNEL="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$HERDR_DIR/rust-toolchain.toml")
 }
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$HERDR_DIR/Cargo.toml" | head -n1)"
 
-# ABI -> "rust target android target clang triple"
+# ABI -> "rust target zig target clang arch"
 abi_targets() {
     case "$1" in
         arm64-v8a) echo "aarch64-linux-android aarch64-linux-android aarch64" ;;
@@ -105,9 +114,9 @@ fi
 echo "    $NDK"
 
 # The final link runs through rust-lld, which (unlike the NDK's x86_64 clang)
-# runs natively on any host. It needs the NDK sysroot, the API-33 stub libs,
-# and clang's builtins (for libunwind), plus the bionic interpreter that makes
-# the result a normal Android executable.
+# runs natively on any host. It needs the NDK sysroot, the API stub libs, and
+# clang's builtins (for libunwind), plus the bionic interpreter that makes the
+# result a normal Android executable.
 lld_link_args() { # <android triple> <clang arch>
     local libdir="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$1"
     local clang_lib
@@ -118,7 +127,11 @@ lld_link_args() { # <android triple> <clang arch>
     }
     # rust-lld gets no crt objects from a driver, so add them explicitly: without
     # crtbegin_dynamic.o there is no _start and the entry point stays 0.
-    local crtdir="$libdir/33"
+    local crtdir="$libdir/$ANDROID_API"
+    [ -d "$crtdir" ] || {
+        echo "error: the NDK has no API $ANDROID_API stubs for $1" >&2
+        exit 1
+    }
     printf '%s' "-C linker=rust-lld \
 -C link-arg=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot \
 -C link-arg=--dynamic-linker=/system/bin/linker64 \

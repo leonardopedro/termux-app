@@ -274,6 +274,14 @@ final class TermuxInstaller {
         try {
             if (!binDir.isDirectory()) return;
 
+            // The binaries are linked against Android 7.0's libc (preadv64,
+            // openpty); older devices have no working herdr, so do not install one.
+            if (Build.VERSION.SDK_INT < 24) {
+                Logger.logInfo(LOG_TAG, "Skipping bundled " + BUNDLED_BINARY_NAME
+                    + ": needs Android 7.0 (API 24).");
+                return;
+            }
+
             // Assets are staged per ABI: herdr/<abi>/herdr. Pick the first ABI the
             // device reports and the APK actually ships; devices whose only ABIs
             // are unstaged (e.g. armeabi-v7a) keep no bundled herdr.
