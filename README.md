@@ -130,8 +130,15 @@ It does not complete on an aarch64 host whose kernel has no 32-bit ARM support:
 that kernel rejects `personality(PER_LINUX32)`, which bionic treats as fatal (a
 shim in `scripts/fakepers.c` gets past that), and bionic then deadlocks in its
 startup under qemu-user, so herdr is loaded and never reaches `main`. The script
-reports the timeout instead of pretending the run succeeded; a host with
-`CONFIG_COMPAT`, or a 32-bit device, is needed to actually execute it.
+reports the timeout instead of pretending the run succeeded.
+
+Google's emulator is not an alternative: the reachable SDK repositories offer no
+`emulator` package at all, and the current one fetched by hand from Google's
+`repository2-3.xml` (37.4.2) rejects the image with `CPU Architecture 'arm' is
+not supported by the QEMU2 emulator` — arm32 guests only ever ran on its removed
+classic engine. A host with `CONFIG_COMPAT` or a real 32-bit device is what can
+actually execute this asset; the device used for the other checks reports
+`ro.product.cpu.abilist32` as empty.
 
 ### Installing on Android for a Teenager (F-Droid + Parental Lockdown)
 

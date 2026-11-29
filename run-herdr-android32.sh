@@ -15,6 +15,20 @@
 # never reaches main. On a host whose kernel supports 32-bit ARM, either run the
 # binary directly or expect qemu to be unnecessary.
 #
+# GOOGLE'S EMULATOR IS NOT AN ALTERNATIVE: the SDK repositories this script can
+# reach do not offer an `emulator` package at all (sdkmanager answers "Failed to
+# find package 'emulator'" for both cmdline-tools 22.0 and 19.0), and the current
+# emulator fetched by hand from repository2-3.xml (37.4.2, linux_x64) refuses
+# this guest outright:
+#
+#     FATAL | CPU Architecture 'arm' is not supported by the QEMU2 emulator
+#
+# Arm32 guests only ever ran on the long-removed classic engine. Running the
+# emulator here would also need a host stack of X11, pulse, NSS, libdrm and
+# friends under box64, and would then be qemu-in-box64 nesting. A real 32-bit
+# device is the only practical way to execute the armeabi-v7a asset; the one
+# device this work had access to reports `ro.product.cpu.abilist32` as empty.
+#
 # Usage: ./run-herdr-android32.sh [--rebuild-env] [-- extra herdr args]
 set -euo pipefail
 
