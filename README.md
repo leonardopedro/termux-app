@@ -119,12 +119,62 @@ herdr
 herdr runs inside a Termux terminal figure: the document keeps hosting one figure
 per session, and herdr's own splits stay inside that figure's terminal buffer.
 
-#### Running the 32-bit asset
+#### Running the built assets
 
-`./run-herdr-android32.sh` provisions a 32-bit Android environment (the API 24
-`armeabi-v7a` system image, extracted to `build/android32-sdk/root32`) and runs
-the staged armv7 asset through qemu-arm, for checking the 32-bit asset without a
-32-bit device. `--rebuild-env` re-downloads and re-extracts the image.
+`./run-herdr-vm.sh --abi arm64-v8a|armeabi-v7a|x86_64` executes a staged asset
+on a real Linux kernel of the same architecture, and checks that it does real
+work rather than only starting. bionic needs a kernel, not Android, so the
+script boots Alpine's kernel and minirootfs for that architecture in an
+initramfs under `qemu-system-*` — natively for armv7, under TCG for arm64 and
+x86_64 on this aarch64 host — with the matching image's `/system/bin/linker*`
+and `/system/lib*` copied in from `build/android32-sdk/root64a`, `root32` or
+`root64`. The kernel resolves the asset's `PT_INTERP` the way a device would,
+and four commands are asserted, so a binary that only prints its version cannot
+pass:
+
+- `herdr --version` prints the version in `version.txt`;
+- `herdr --default-config` renders ~16KB of configuration starting
+  `# herdr configuration`;
+- `herdr config check` reads and validates a config file and prints `config: ok`;
+- `herdr completion bash` builds the CLI and generates ~94KB of completion.
+
+```console
+$ ./run-herdr-armv7-vm.sh
+==> Booting the armv7 kernel and exercising the armeabi-v7a asset
+=== kernel ===
+armv7l
+=== version ===
+WARNING: linker: /herdr: unsupported flags DT_FLAGS_1=0x8000001
+herdr 0.9.5
+=== version exit: 0 ===
+=== default config ===
+=== default config bytes: 16394 ===
+# herdr configuration
+=== default config exit: 0 ===
+=== config check ===
+config: ok
+=== config check exit: 0 ===
+=== completion ===
+=== completion bytes: 95943 ===
+=== completion mentions: 3 ===
+=== completion exit: 0 ===
+PASS: the armeabi-v7a asset ran on Linux armv7l under qemu-system-arm and printed
+'herdr 0.9.5', 16394 bytes of default config, and 95943 bytes of bash completion
+after reading its config
+```
+
+`./run-herdr-armv7-vm.sh` is a wrapper for `--abi armeabi-v7a`. Each architecture
+downloads the Alpine kernel and minirootfs (~11MB) once into
+`build/herdr-<abi>-vm/`; the 64-bit runs also install their API 24 system image
+(~300MB) with `sdkmanager` on first use (that step wants `java` on `PATH`).
+`scripts/daily-check.sh` runs all three VM phases after the build and the loader
+smoke test, so every ABI is executed daily rather than merely loaded, and no
+Android device is needed for any of it.
+
+`./run-herdr-android32.sh` remains the Android-image route for the 32-bit asset.
+It provisions the API 24 `armeabi-v7a` system image (extracted to
+`build/android32-sdk/root32`) and runs the staged armv7 asset through qemu-arm;
+`--rebuild-env` re-downloads and re-extracts the image.
 
 It does not complete on an aarch64 host whose kernel has no 32-bit ARM support:
 that kernel rejects `personality(PER_LINUX32)`, which bionic treats as fatal (a
@@ -134,30 +184,6 @@ reports the timeout instead of pretending the run succeeded. `--smoke` is the
 check that does pass here: it asserts bionic's linker accepted the asset and
 resolved its libraries (`libc`, `libc++`, `libm`, `libnetd_client`) without
 expecting `main` to run, and fails if the loader rejects the ELF.
-
-`./run-herdr-armv7-vm.sh` is the route that actually executes the asset. bionic
-needs a kernel, not Android, so it boots Alpine's armv7 kernel and minirootfs in
-an initramfs under `qemu-system-arm` (native, no box64), with the image's
-`/system/bin/linker` and `/system/lib` copied in from `build/android32-sdk/root32`.
-The kernel resolves the asset's `PT_INTERP` the way a device would, and the
-script asserts the run prints `herdr <version>` and exits 0:
-
-```console
-$ ./run-herdr-armv7-vm.sh
-==> Booting the armv7 kernel and running the asset
-=== kernel ===
-armv7l
-=== run ===
-WARNING: linker: /herdr: unsupported flags DT_FLAGS_1=0x8000001
-herdr 0.9.5
-=== exit: 0 ===
-PASS: the armeabi-v7a asset ran on Linux 6.12 armv7l and printed 'herdr 0.9.5'
-```
-
-It downloads the Alpine kernel and minirootfs (~11MB) once into
-`build/herdr-armv7-vm/`; `scripts/daily-check.sh` runs it after the build and
-the loader smoke test, so the 32-bit asset is executed every day rather than
-merely loaded.
 
 Google's current emulator is not an alternative: the reachable SDK repositories
 offer no `emulator` package at all, and 37.4.2 fetched by hand from Google's
