@@ -23,13 +23,24 @@
 #
 #     FATAL | CPU Architecture 'arm' is not supported by the QEMU2 emulator
 #
-# Arm32 guests only ever ran on the long-removed classic engine. Running the
-# emulator here would also need a host stack of X11, pulse, NSS, libdrm and
-# friends under box64, and would then be qemu-in-box64 nesting. A real 32-bit
-# device is the only practical way to execute the armeabi-v7a asset; the one
-# device this work had access to reports `ro.product.cpu.abilist32` as empty.
+# Arm32 guests only ever ran on the long-removed classic engine, so I also tried
+# emulator 26.1.4 (build 4266726, the last with `-engine classic`, and it does
+# ship emulator64-arm). Under box64 it starts, but refuses the hand-built AVD:
 #
-# Usage: ./run-herdr-android32.sh [--rebuild-env] [-- extra herdr args]
+#     PANIC: Broken AVD system path. Check your ANDROID_SDK_ROOT value [...]
+#
+# with both the system-images/... and the older platforms/android-24/images/
+# layouts, and avdmanager cannot build one instead because the SDK repositories
+# offer no emulator package to register. Running the emulator would also need a
+# host stack of X11, pulse, NSS, libdrm and friends under box64, and would then
+# be qemu-in-box64 nesting. A real 32-bit device is the only practical way to
+# execute the armeabi-v7a asset; the one device this work had access to reports
+# `ro.product.cpu.abilist32` as empty.
+#
+# Usage: ./run-herdr-android32.sh [--rebuild-env] [--smoke] [-- extra herdr args]
+#
+#   --smoke  Assert that bionic's linker accepts the asset and loads its
+#            dependencies, without expecting herdr to reach main.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -40,8 +51,13 @@ ASSET="$SCRIPT_DIR/app/src/main/assets/herdr/armeabi-v7a/herdr"
 TIMEOUT="${ANDROID32_TIMEOUT:-60}"
 
 REBUILD=0
+SMOKE=0
 if [ "${1:-}" = "--rebuild-env" ]; then
     REBUILD=1
+    shift
+fi
+if [ "${1:-}" = "--smoke" ]; then
+    SMOKE=1
     shift
 fi
 [ "${1:-}" = "--" ] && shift
@@ -110,6 +126,35 @@ if [ "$REBUILD" -eq 1 ] || [ ! -d "$ROOT_DIR/system" ]; then
     # the symlink lets the absolute /system/... paths bionic uses resolve.
     "$SEVEN_ZIP" x -y -o"$ROOT_DIR" "$ENV_DIR/system-images/android-24/default/armeabi-v7a/system.img" >/dev/null
     ln -sfn . "$ROOT_DIR/system"
+fi
+
+if [ "$SMOKE" -eq 1 ]; then
+    # A smoke test cannot ask the binary to print anything: bionic never reaches
+    # main here. What it can prove is that qemu's loader accepted the ELF and the
+    # guest linker resolved and mapped the bionic libraries the asset needs.
+    echo "==> Smoke-testing $ASSET under qemu-arm (timeout ${TIMEOUT}s)"
+    TRACE="$(mktemp)"
+    set +e
+    LD_PRELOAD="$ENV_DIR/libfakepers.so" timeout "$TIMEOUT" "$QEMU_BIN" \
+        -U LD_PRELOAD -L "$ROOT_DIR" -strace "$ASSET" "$@" > /dev/null 2> "$TRACE"
+    set -e
+    if grep -qE "Exec format error|has unexpected e_type|CANNOT LINK EXECUTABLE" "$TRACE"; then
+        echo "FAIL: the loader rejected the asset" >&2
+        grep -m3 -E "Exec format error|has unexpected e_type|CANNOT LINK EXECUTABLE" "$TRACE" >&2
+        exit 1
+    fi
+    if ! grep -q '/system/lib/libc.so' "$TRACE"; then
+        echo "FAIL: the guest linker never opened libc, so the image's bionic" >&2
+        echo "      libraries were not resolved" >&2
+        exit 1
+    fi
+    if ! grep -qE '^(\[pid [0-9]+\] )?[0-9]+ mmap2?\(' "$TRACE"; then
+        echo "FAIL: no segment mappings recorded" >&2
+        exit 1
+    fi
+    echo "PASS: bionic loaded the asset and mapped $(grep -c ' mmap' "$TRACE") segments"
+    echo "      opened: $(grep -oE '/system/lib/lib[a-z0-9+._-]+\.so' "$TRACE" | sort -u | tr '\n' ' ')"
+    exit 0
 fi
 
 echo "==> Running $ASSET under qemu-arm (timeout ${TIMEOUT}s)"

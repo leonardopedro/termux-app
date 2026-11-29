@@ -130,7 +130,10 @@ It does not complete on an aarch64 host whose kernel has no 32-bit ARM support:
 that kernel rejects `personality(PER_LINUX32)`, which bionic treats as fatal (a
 shim in `scripts/fakepers.c` gets past that), and bionic then deadlocks in its
 startup under qemu-user, so herdr is loaded and never reaches `main`. The script
-reports the timeout instead of pretending the run succeeded.
+reports the timeout instead of pretending the run succeeded. `--smoke` is the
+check that does pass here: it asserts bionic's linker accepted the asset and
+resolved its libraries (`libc`, `libc++`, `libm`, `libnetd_client`) without
+expecting `main` to run, and fails if the loader rejects the ELF.
 
 Google's emulator is not an alternative: the reachable SDK repositories offer no
 `emulator` package at all, and the current one fetched by hand from Google's
