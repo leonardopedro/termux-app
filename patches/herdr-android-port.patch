@@ -1,0 +1,519 @@
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2026-10-29 13:56:49.000000000 +0100
++++ b/Cargo.toml	2026-11-29 08:43:03.853818980 +0100
+@@ -60,7 +60,7 @@
+ [target.'cfg(unix)'.dependencies]
+ signal-hook = "0.3"
+ 
+-[target.'cfg(target_os = "linux")'.dependencies]
++[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+ # logind's delay inhibitor lets the server save before host shutdown kills panes.
+ zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+ futures-util = { version = "0.3", default-features = false, features = ["std"] }
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/crates/ghostty-vt/build.rs b/crates/ghostty-vt/build.rs
+--- a/crates/ghostty-vt/build.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/crates/ghostty-vt/build.rs	2026-11-29 09:24:41.300758315 +0100
+@@ -9,6 +9,8 @@
+         "aarch64-unknown-linux-gnu" => "aarch64-linux-gnu",
+         "x86_64-unknown-linux-musl" => "x86_64-linux-musl",
+         "aarch64-unknown-linux-musl" => "aarch64-linux-musl",
++        "aarch64-linux-android" => "aarch64-linux-android",
++        "x86_64-linux-android" => "x86_64-linux-android",
+         "x86_64-apple-darwin" => "x86_64-macos",
+         "aarch64-apple-darwin" => "aarch64-macos",
+         "aarch64-apple-ios" => "aarch64-ios",
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/app/api/plugins/manifest.rs b/src/app/api/plugins/manifest.rs
+--- a/src/app/api/plugins/manifest.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/app/api/plugins/manifest.rs	2026-11-29 08:40:52.721909490 +0100
+@@ -515,7 +515,7 @@
+ 
+ /// Returns the platform the current binary was compiled for.
+ fn current_platform() -> PluginPlatform {
+-    if cfg!(target_os = "linux") {
++    if cfg!(any(target_os = "linux", target_os = "android")) {
+         PluginPlatform::Linux
+     } else if cfg!(target_os = "macos") {
+         PluginPlatform::Macos
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/app/api/plugins/mod.rs b/src/app/api/plugins/mod.rs
+--- a/src/app/api/plugins/mod.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/app/api/plugins/mod.rs	2026-11-29 08:40:52.721810531 +0100
+@@ -1804,7 +1804,7 @@
+         }
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[tokio::test]
+     async fn plugin_launch_survives_executable_replacement() {
+         const CHILD_ROOT: &str = "HERDR_TEST_PLUGIN_REPLACEMENT_ROOT";
+@@ -3958,7 +3958,7 @@
+ 
+         // Declare only platforms that are NOT the current build target so the
+         // invoke is guaranteed to be rejected regardless of which OS this runs on.
+-        let excluded_platforms = if cfg!(target_os = "linux") {
++        let excluded_platforms = if cfg!(any(target_os = "linux", target_os = "android")) {
+             r#"platforms = ["macos", "windows"]"#
+         } else if cfg!(target_os = "macos") {
+             r#"platforms = ["linux", "windows"]"#
+@@ -4023,7 +4023,7 @@
+         std::fs::create_dir_all(&root).unwrap();
+ 
+         // Plugin declares all platforms; action declares only the non-current platforms.
+-        let excluded_platforms = if cfg!(target_os = "linux") {
++        let excluded_platforms = if cfg!(any(target_os = "linux", target_os = "android")) {
+             r#"platforms = ["macos", "windows"]"#
+         } else if cfg!(target_os = "macos") {
+             r#"platforms = ["linux", "windows"]"#
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/app/tab_bar_status.rs b/src/app/tab_bar_status.rs
+--- a/src/app/tab_bar_status.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/app/tab_bar_status.rs	2026-11-29 08:53:33.722361254 +0100
+@@ -539,7 +539,7 @@
+     #[cfg(unix)]
+     const OVER_CAP_COMMAND: &str = "head -c 5000 /dev/zero | tr '\\0' x; printf '\\nREADY\\n'";
+ 
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+     fn unique_temp_path(name: &str) -> std::path::PathBuf {
+         let stamp = std::time::SystemTime::now()
+             .duration_since(std::time::UNIX_EPOCH)
+@@ -578,7 +578,7 @@
+         ));
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+     #[tokio::test(flavor = "current_thread")]
+     async fn status_command_timeout_starts_before_task_is_polled() {
+         let ran = unique_temp_path("ran-after-timeout");
+@@ -665,7 +665,7 @@
+         );
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+     #[tokio::test(flavor = "current_thread")]
+     async fn reload_aborts_an_in_flight_command_task_and_its_descendants() {
+         let descendant_started = unique_temp_path("descendant-started");
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/cli/plugin.rs b/src/cli/plugin.rs
+--- a/src/cli/plugin.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/cli/plugin.rs	2026-11-29 08:40:52.718393985 +0100
+@@ -1285,7 +1285,7 @@
+ }
+ 
+ fn current_plugin_platform() -> PluginPlatform {
+-    if cfg!(target_os = "linux") {
++    if cfg!(any(target_os = "linux", target_os = "android")) {
+         PluginPlatform::Linux
+     } else if cfg!(target_os = "macos") {
+         PluginPlatform::Macos
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/detect/mod.rs b/src/detect/mod.rs
+--- a/src/detect/mod.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/detect/mod.rs	2026-11-29 08:40:52.716447871 +0100
+@@ -2060,7 +2060,7 @@
+ 
+     // ---- Process identification (real PTY) ----
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     fn open_test_pty() -> portable_pty::PtyPair {
+         portable_pty::native_pty_system()
+             .openpty(portable_pty::PtySize {
+@@ -2072,7 +2072,7 @@
+             .expect("failed to open pty")
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn foreground_job_detects_sleep() {
+         use portable_pty::CommandBuilder;
+@@ -2104,7 +2104,7 @@
+         child.wait().ok();
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn foreground_job_detects_shell_running_command() {
+         use portable_pty::CommandBuilder;
+@@ -2140,7 +2140,7 @@
+         child.wait().ok();
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn foreground_job_detects_agent_behind_shell_wrapper() {
+         use portable_pty::CommandBuilder;
+@@ -2180,7 +2180,7 @@
+         );
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn pane_shell_is_idle_tracks_foreground_command() {
+         use portable_pty::CommandBuilder;
+@@ -2229,7 +2229,7 @@
+         child.wait().ok();
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn proc_stat_parsing_handles_spaces_in_comm() {
+         // Verify our /proc/pid/stat parser correctly extracts fields
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/pane/terminal/migration_tests.rs b/src/pane/terminal/migration_tests.rs
+--- a/src/pane/terminal/migration_tests.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/pane/terminal/migration_tests.rs	2026-11-29 08:40:52.726665008 +0100
+@@ -115,7 +115,7 @@
+     }
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ #[test]
+ fn primary_screen_replay_honors_ed3_for_droid_at_chunk_boundaries() {
+     // A zero PID would bypass the former process-specific filter entirely.
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/pane.rs b/src/pane.rs
+--- a/src/pane.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/pane.rs	2026-11-29 08:53:33.720690455 +0100
+@@ -1327,7 +1327,7 @@
+ /// Drives libghostty-vt's caller-owned compression after terminal activity settles.
+ struct TerminalCompressionTask {
+     wake: TerminalCompressionWake,
+-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
++    #[cfg(all(test, any(target_os = "linux", target_os = "android", target_os = "macos")))]
+     completed_passes: Arc<AtomicU64>,
+     handle: tokio::task::AbortHandle,
+ }
+@@ -1346,9 +1346,9 @@
+         };
+         let task_notify = wake.notify.clone();
+         let task_generation = wake.generation.clone();
+-        #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
++        #[cfg(all(test, any(target_os = "linux", target_os = "android", target_os = "macos")))]
+         let completed_passes = Arc::new(AtomicU64::new(0));
+-        #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
++        #[cfg(all(test, any(target_os = "linux", target_os = "android", target_os = "macos")))]
+         let task_completed_passes = completed_passes.clone();
+         let handle = tokio::spawn(async move {
+             run_terminal_compression_task(
+@@ -1356,7 +1356,7 @@
+                 terminal,
+                 task_notify,
+                 task_generation,
+-                #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
++                #[cfg(all(test, any(target_os = "linux", target_os = "android", target_os = "macos")))]
+                 task_completed_passes,
+             )
+             .await;
+@@ -1364,7 +1364,7 @@
+         .abort_handle();
+         Self {
+             wake,
+-            #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
++            #[cfg(all(test, any(target_os = "linux", target_os = "android", target_os = "macos")))]
+             completed_passes,
+             handle,
+         }
+@@ -1382,7 +1382,7 @@
+         self.handle.abort();
+     }
+ 
+-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
++    #[cfg(all(test, any(target_os = "linux", target_os = "android", target_os = "macos")))]
+     fn completed_passes(&self) -> u64 {
+         self.completed_passes.load(Ordering::Acquire)
+     }
+@@ -1393,7 +1393,7 @@
+     terminal: Arc<PaneTerminal>,
+     notify: Arc<Notify>,
+     generation: Arc<AtomicU64>,
+-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))] completed_passes: Arc<
++    #[cfg(all(test, any(target_os = "linux", target_os = "android", target_os = "macos")))] completed_passes: Arc<
+         AtomicU64,
+     >,
+ ) {
+@@ -1478,7 +1478,7 @@
+                 TerminalCompressionStep::Compressed(
+                     crate::ghostty::TerminalCompressionResult::Complete,
+                 ) => {
+-                    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
++                    #[cfg(all(test, any(target_os = "linux", target_os = "android", target_os = "macos")))]
+                     completed_passes.fetch_add(1, Ordering::Release);
+                     loop {
+                         notify.notified().await;
+@@ -5331,7 +5331,7 @@
+         assert!(semaphore.try_acquire_owned().is_ok());
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+     #[tokio::test]
+     async fn compression_task_rechecks_history_after_a_read() {
+         let suffix = "x".repeat(66);
+@@ -5363,7 +5363,7 @@
+         .unwrap();
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+     #[tokio::test]
+     async fn compressed_scrollback_survives_shrink_and_grow_resize() {
+         let suffix = "x".repeat(66);
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/platform/mod.rs b/src/platform/mod.rs
+--- a/src/platform/mod.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/platform/mod.rs	2026-11-29 08:54:04.393889572 +0100
+@@ -52,7 +52,7 @@
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
++#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", windows)))]
+ fn monitor_host_power(
+     _sender: tokio::sync::mpsc::UnboundedSender<HostPowerEvent>,
+ ) -> Option<tokio::task::JoinHandle<()>> {
+@@ -122,7 +122,7 @@
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
++#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+ fn monitor_host_shutdown(
+     _requested: std::sync::Arc<std::sync::atomic::AtomicBool>,
+     _intent: HostShutdownIntentCell,
+@@ -244,7 +244,7 @@
+     ChildExitReason::Exited
+ }
+ 
+-#[cfg(not(target_os = "linux"))]
++#[cfg(not(any(target_os = "linux", target_os = "android")))]
+ pub(crate) fn launch_executable() -> std::io::Result<std::path::PathBuf> {
+     std::env::current_exe()
+ }
+@@ -407,7 +407,7 @@
+     Ok(false)
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "macos"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+ pub fn detach_server_daemon_command(command: &mut std::process::Command) {
+     use std::os::unix::process::CommandExt;
+ 
+@@ -424,7 +424,7 @@
+     }
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "macos"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+ pub fn current_process_is_detached_server_daemon() -> bool {
+     unsafe { libc::getsid(0) == libc::getpid() }
+ }
+@@ -533,7 +533,7 @@
+ }
+ 
+ pub(crate) const REMOTE_BRIDGE_IDLE_TIMEOUT_SUPPORTED: bool =
+-    cfg!(any(target_os = "linux", target_os = "macos"));
++    cfg!(any(target_os = "linux", target_os = "android", target_os = "macos"));
+ 
+ #[cfg(unix)]
+ mod remote_bridge;
+@@ -574,9 +574,9 @@
+ #[cfg(not(unix))]
+ pub(crate) fn end_cli_output() {}
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ mod linux;
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ pub use linux::*;
+ 
+ #[cfg(target_os = "macos")]
+@@ -592,12 +592,12 @@
+ #[cfg(not(windows))]
+ pub(crate) use process_cwd as pane_process_cwd;
+ 
+-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
++#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "windows")))]
+ mod fallback;
+-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
++#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "windows")))]
+ pub use fallback::*;
+ 
+-#[cfg(any(target_os = "linux", target_os = "macos"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+ pub(crate) fn available_pane_shell_from_job(child_pid: u32, job: ForegroundJob) -> Option<String> {
+     if job.process_group_id != child_pid
+         || job.processes.iter().any(|process| process.pid != child_pid)
+@@ -620,7 +620,7 @@
+         .to_ascii_lowercase()
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "macos"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+ pub(crate) fn is_powershell_process_name(name: &str) -> bool {
+     matches!(
+         normalized_process_name(name).as_str(),
+@@ -628,7 +628,7 @@
+     )
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "macos"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+ pub(crate) fn interactive_unix_shell_command(
+     argv: &[String],
+     shell_name: &str,
+@@ -711,12 +711,12 @@
+     )
+ }
+ 
+-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
++#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+ pub fn process_agent_hint(_pid: u32) -> Option<crate::detect::Agent> {
+     None
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "macos"))]
++#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+ pub(crate) fn parse_agent_env_hint(environ: &[u8]) -> Option<crate::detect::Agent> {
+     for record in environ.split(|&byte| byte == 0) {
+         let Some(value) = record.strip_prefix(b"HERDR_AGENT=") else {
+@@ -799,7 +799,7 @@
+ mod tests {
+     use super::*;
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn live_pane_process_group_rejects_processes_outside_the_pane_session() {
+         use std::os::unix::process::CommandExt;
+@@ -833,7 +833,7 @@
+         let _ = detached.wait();
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+     #[test]
+     fn live_pane_process_group_follows_the_agent_process_not_its_job() {
+         use std::os::unix::process::CommandExt;
+@@ -941,7 +941,7 @@
+         );
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+     #[test]
+     fn parse_agent_env_hint_accepts_known_agents() {
+         assert_eq!(
+@@ -954,14 +954,14 @@
+         );
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+     #[test]
+     fn parse_agent_env_hint_ignores_missing_or_unknown_agents() {
+         assert_eq!(parse_agent_env_hint(b"PATH=/bin\0TERM=xterm\0"), None);
+         assert_eq!(parse_agent_env_hint(b"HERDR_AGENT=not-an-agent\0"), None);
+     }
+ 
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
++    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+     #[test]
+     fn interactive_shell_command_quotes_for_posix_and_powershell() {
+         let argv = vec![
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/platform/ssh_agent.rs b/src/platform/ssh_agent.rs
+--- a/src/platform/ssh_agent.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/platform/ssh_agent.rs	2026-11-29 08:40:52.712858302 +0100
+@@ -323,7 +323,7 @@
+         fs::remove_dir_all(directory).unwrap();
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn unestablished_agent_connection_does_not_block_a_live_replacement() {
+         use std::os::fd::AsRawFd;
+@@ -428,7 +428,7 @@
+         fs::remove_dir_all(directory).unwrap();
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn transient_probe_failure_recovers_without_a_socket_change() {
+         use std::os::fd::AsRawFd;
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/pty/backend/unix.rs b/src/pty/backend/unix.rs
+--- a/src/pty/backend/unix.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/pty/backend/unix.rs	2026-11-29 08:40:52.727258140 +0100
+@@ -41,7 +41,7 @@
+     })
+ }
+ 
+-#[cfg(all(test, target_os = "linux"))]
++#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
+ mod tests {
+     use super::*;
+     use std::sync::{Mutex, OnceLock};
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/remote/attach.rs b/src/remote/attach.rs
+--- a/src/remote/attach.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/remote/attach.rs	2026-11-29 08:40:52.711769384 +0100
+@@ -322,7 +322,7 @@
+     }
+ 
+     fn local() -> Self {
+-        let os = if cfg!(target_os = "linux") {
++        let os = if cfg!(any(target_os = "linux", target_os = "android")) {
+             "linux"
+         } else if cfg!(target_os = "macos") {
+             "macos"
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/server/autodetect.rs b/src/server/autodetect.rs
+--- a/src/server/autodetect.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/server/autodetect.rs	2026-11-29 08:40:52.711092034 +0100
+@@ -476,7 +476,7 @@
+         }));
+     }
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn server_daemon_detach_creates_new_session() {
+         let mut command = Command::new("sh");
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/server/headless/tests/native_graphics.rs b/src/server/headless/tests/native_graphics.rs
+--- a/src/server/headless/tests/native_graphics.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/server/headless/tests/native_graphics.rs	2026-11-29 08:40:52.728054190 +0100
+@@ -1265,7 +1265,7 @@
+     assert!(!server.native_graphics.is_pending(7));
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ #[test]
+ fn snapshotted_source_survives_producer_unlink_and_native_ack() {
+     use std::os::fd::AsRawFd;
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/update.rs b/src/update.rs
+--- a/src/update.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/update.rs	2026-11-29 08:40:52.705581768 +0100
+@@ -2554,7 +2554,7 @@
+ // ---------------------------------------------------------------------------
+ 
+ fn platform_target() -> (&'static str, &'static str) {
+-    let os = if cfg!(target_os = "linux") {
++    let os = if cfg!(any(target_os = "linux", target_os = "android")) {
+         "linux"
+     } else if cfg!(target_os = "macos") {
+         "macos"
+diff -ruN '--exclude=.git' '--exclude=.zig-cache' '--exclude=zig-pkg' a/src/workspace/git/status.rs b/src/workspace/git/status.rs
+--- a/src/workspace/git/status.rs	2026-10-29 13:56:49.000000000 +0100
++++ b/src/workspace/git/status.rs	2026-11-29 08:40:52.728708936 +0100
+@@ -350,7 +350,7 @@
+         test_support::{run_git, temp_test_dir, write_fake_tracked_repo},
+     };
+ 
+-    #[cfg(target_os = "linux")]
++    #[cfg(any(target_os = "linux", target_os = "android"))]
+     #[test]
+     fn cache_key_from_space_preserves_non_utf8_checkout_path() {
+         use std::os::unix::ffi::OsStringExt;

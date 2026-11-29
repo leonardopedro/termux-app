@@ -16,6 +16,9 @@ local.properties
 .local-sdk/
 */src/main/jniLibs/
 
+# Bundled herdr binary staged by build-herdr-termux.sh (build artifact)
+app/src/main/assets/herdr/
+
 # Gradle generated files
 .gradle/
 

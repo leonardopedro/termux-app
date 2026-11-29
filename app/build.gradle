@@ -246,3 +246,23 @@ afterEvaluate {
         }
     }
 }
+
+// The APK bundles herdr as per-ABI assets staged by ./build-herdr-termux.sh.
+// Fail before the build packs an APK that would install without a working herdr.
+def bundledHerdrAbis = ["arm64-v8a", "x86_64"]
+
+tasks.register("verifyBundledHerdr") {
+    group = "verification"
+    description = "Checks that the bundled herdr assets have been staged"
+    doLast {
+        def missing = bundledHerdrAbis.findAll {
+            !project.file("src/main/assets/herdr/${it}/herdr").isFile()
+        }
+        if (!missing.isEmpty()) {
+            throw new GradleException("Bundled herdr assets are missing for ${missing.join(', ')}. " +
+                "Run ./build-herdr-termux.sh before building the APK.")
+        }
+    }
+}
+
+tasks.named("preBuild").configure { dependsOn("verifyBundledHerdr") }

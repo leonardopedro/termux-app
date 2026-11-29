@@ -63,6 +63,45 @@ adb shell am start -S -n com.termux/.app.TermuxActivity --ez com.termux.emthin.s
 adb logcat -d | grep emthinTermux
 ```
 
+### herdr
+
+[herdr](https://herdr.dev) is bundled into the APK per ABI, so it runs in any
+Termux terminal session without installing a package. Stage the assets before
+building the APK (the Gradle `verifyBundledHerdr` task fails the build when they
+are missing):
+
+```bash
+./build-herdr-termux.sh     # builds ../herdr (HERDR_DIR overrides) and stages the assets
+./build-emthin-termux.sh    # then build the APK as usual
+```
+
+The script builds `arm64-v8a` and `x86_64` with the Android NDK against bionic
+(`--target *-linux-android`), provisioning zig 0.16 for the vendored
+`libghostty-vt` and a host `cc` from nix. It needs an NDK (`ANDROID_NDK_HOME`, or
+one under `$ANDROID_HOME/ndk`). Android cannot run a statically linked musl
+build: the loader rejects a non-PIE `ET_EXEC`, requires a 64-byte-aligned TLS
+segment, and runs executables through `/system/bin/linker64`, which crashes a
+static-PIE musl binary in its second relocation pass.
+
+herdr does not target Android itself, so the script builds from a patched copy
+in `build/` (`patches/herdr-android-port.patch` treats Android as Linux and
+teaches the vendored ghostty build about the Android zig target); `HERDR_DIR` is
+never modified. There is no `armeabi-v7a` asset: zig 0.16's standard library
+does not compile for 32-bit Linux.
+
+On first launch (and after an app update) `TermuxInstaller` copies the asset for
+the first ABI the device reports to `$PREFIX/bin/herdr` at mode `0700`; a marker
+recording the ABI and the binary's content hash makes the copy a no-op when it is
+already current. Devices whose ABIs have no asset (e.g. `armeabi-v7a`) keep no
+bundled herdr. Then simply run:
+
+```sh
+herdr
+```
+
+herdr runs inside a Termux terminal figure: the document keeps hosting one figure
+per session, and herdr's own splits stay inside that figure's terminal buffer.
+
 ### Installing on Android for a Teenager (F-Droid + Parental Lockdown)
 
 This guide assumes the app is published on F-Droid and starts from a standard Android phone or tablet (parent present to set private PINs):

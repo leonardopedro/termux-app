@@ -27,7 +27,10 @@ import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipEntry;
@@ -107,7 +110,16 @@ final class TermuxInstaller {
             if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                 Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
             } else {
-                whenDone.run();
+                // The prefix survived an app update; make sure bundled executables
+                // of this APK are in place before the first shell starts. Copying
+                // is skipped when the marker already matches, so this is cheap.
+                new Thread() {
+                    @Override
+                    public void run() {
+                        installBundledBinaries(activity);
+                        activity.runOnUiThread(whenDone);
+                    }
+                }.start();
                 return;
             }
         } else if (FileUtils.fileExists(TERMUX_PREFIX_DIR_PATH, false)) {
@@ -221,6 +233,8 @@ final class TermuxInstaller {
                     // Recreate env file since termux prefix was wiped earlier
                     TermuxShellEnvironment.writeEnvironmentToFile(activity);
 
+                    installBundledBinaries(activity);
+
                     activity.runOnUiThread(whenDone);
 
                 } catch (final Exception e) {
@@ -237,6 +251,100 @@ final class TermuxInstaller {
                 }
             }
         }.start();
+    }
+
+    /** Bundled executables shipped as APK assets by build-herdr-termux.sh. */
+    private static final String BUNDLED_ASSET_DIR = "herdr";
+    private static final String BUNDLED_BINARY_NAME = "herdr";
+    private static final String BUNDLED_VERSION_MARKER = ".herdr-bundled";
+
+    /**
+     * Install the executables bundled in the APK assets into $PREFIX/bin.
+     *
+     * <p>herdr ships this way as one bionic binary per ABI (built by
+     * {@code build-herdr-termux.sh}), so a Termux session can run it without
+     * installing anything from the package repositories. The asset for the
+     * first ABI the device supports is copied; the copy is skipped when the
+     * marker file already records that ABI and version.</p>
+     */
+    static void installBundledBinaries(Context context) {
+        final File binDir = new File(TERMUX_PREFIX_DIR_PATH, "bin");
+        final File binary = new File(binDir, BUNDLED_BINARY_NAME);
+        final File marker = new File(binDir, BUNDLED_VERSION_MARKER);
+        try {
+            if (!binDir.isDirectory()) return;
+
+            // Assets are staged per ABI: herdr/<abi>/herdr. Pick the first ABI the
+            // device reports and the APK actually ships; devices whose only ABIs
+            // are unstaged (e.g. armeabi-v7a) keep no bundled herdr.
+            final java.util.Set<String> staged = new java.util.HashSet<>(
+                java.util.Arrays.asList(context.getAssets().list(BUNDLED_ASSET_DIR)));
+            String abi = null;
+            for (String supported : Build.SUPPORTED_ABIS) {
+                if (staged.contains(supported)) {
+                    abi = supported;
+                    break;
+                }
+            }
+            if (abi == null) {
+                Logger.logInfo(LOG_TAG, "Skipping bundled " + BUNDLED_BINARY_NAME + ": no asset for ABI "
+                    + java.util.Arrays.toString(Build.SUPPORTED_ABIS) + ".");
+                return;
+            }
+
+            final String assetDir = BUNDLED_ASSET_DIR + "/" + abi;
+            final String version = readAssetText(context, assetDir + "/version.txt").trim();
+            if (version.isEmpty()) return;
+            final String markerText = abi + " " + version;
+            if (binary.isFile() && marker.isFile() && markerText.equals(readTextFile(marker).trim())) return;
+
+            Logger.logInfo(LOG_TAG, "Installing bundled " + BUNDLED_BINARY_NAME + " " + version
+                + " (" + abi + ") to \"" + binary.getAbsolutePath() + "\".");
+
+            final File temp = new File(binDir, BUNDLED_BINARY_NAME + ".tmp");
+            try (InputStream in = context.getAssets().open(assetDir + "/" + BUNDLED_BINARY_NAME);
+                 FileOutputStream out = new FileOutputStream(temp)) {
+                final byte[] buffer = new byte[64 * 1024];
+                int readBytes;
+                while ((readBytes = in.read(buffer)) != -1)
+                    out.write(buffer, 0, readBytes);
+            }
+            //noinspection OctalInteger
+            Os.chmod(temp.getAbsolutePath(), 0700);
+            if (!temp.renameTo(binary))
+                throw new RuntimeException("renaming " + temp.getAbsolutePath() + " to " + binary.getAbsolutePath() + " failed");
+
+            try (FileOutputStream out = new FileOutputStream(marker)) {
+                out.write(markerText.getBytes("UTF-8"));
+            }
+        } catch (Exception e) {
+            // A missing or unwritable bundled binary must not block bootstrap; the
+            // rest of the app still works and the failure is visible in the log.
+            Logger.logErrorExtended(LOG_TAG, "Failed to install bundled binaries: " + e);
+        }
+    }
+
+    private static String readAssetText(Context context, String assetPath) throws IOException {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                context.getAssets().open(assetPath), "UTF-8"))) {
+            final StringWriter text = new StringWriter();
+            final char[] buffer = new char[1024];
+            int readChars;
+            while ((readChars = reader.read(buffer)) != -1)
+                text.write(buffer, 0, readChars);
+            return text.toString();
+        }
+    }
+
+    private static String readTextFile(File file) throws IOException {
+        try (BufferedReader reader = new BufferedReader(new java.io.FileReader(file))) {
+            final StringWriter text = new StringWriter();
+            final char[] buffer = new char[1024];
+            int readChars;
+            while ((readChars = reader.read(buffer)) != -1)
+                text.write(buffer, 0, readChars);
+            return text.toString();
+        }
     }
 
     public static void showBootstrapErrorDialog(Activity activity, Runnable whenDone, String message) {
