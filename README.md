@@ -98,7 +98,13 @@ in `build/` (`patches/herdr-android-port.patch` treats Android as Linux and
 teaches the vendored ghostty build about the Android zig targets); `HERDR_DIR`
 is never modified. `verifyBundledHerdr` also parses each staged binary's ELF
 program headers and fails when an asset has no `PT_INTERP` or a zero entry
-point, which is the shape Android's loader refuses to run.
+point, which is the shape Android's loader refuses to run. The installer repeats
+that check on the copied binary and refuses to install one without a
+`/system/bin/linker*` interpreter.
+
+The script also keeps a per-ABI hash ledger in `build/herdr-android/repro-hashes.txt`
+keyed by source commit, version, NDK and rustc, and fails the run when a rebuild
+from the same inputs produces a different binary.
 
 On first launch (and after an app update) `TermuxInstaller` copies the asset for
 the first ABI the device reports to `$PREFIX/bin/herdr` at mode `0700`; a marker

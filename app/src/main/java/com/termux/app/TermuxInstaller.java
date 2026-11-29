@@ -30,6 +30,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
@@ -317,6 +318,19 @@ final class TermuxInstaller {
                 while ((readBytes = in.read(buffer)) != -1)
                     out.write(buffer, 0, readBytes);
             }
+
+            // Android only starts a binary through the dynamic linker, so a copy
+            // that lost (or never had) PT_INTERP would be installed but never run.
+            final String interpreter = readElfInterpreter(temp);
+            if (interpreter == null || !interpreter.startsWith("/system/bin/linker")) {
+                //noinspection ResultOfMethodCallIgnored
+                temp.delete();
+                Logger.logError(LOG_TAG, "Refusing to install bundled " + BUNDLED_BINARY_NAME
+                    + " (" + abi + "): the copied binary has no usable PT_INTERP"
+                    + (interpreter == null ? "" : " (\"" + interpreter + "\")") + ".");
+                return;
+            }
+
             //noinspection OctalInteger
             Os.chmod(temp.getAbsolutePath(), 0700);
             if (!temp.renameTo(binary))
@@ -342,6 +356,67 @@ final class TermuxInstaller {
                 text.write(buffer, 0, readChars);
             return text.toString();
         }
+    }
+
+    /**
+     * Returns the interpreter stored in an ELF program header, or null when the
+     * file is not a little-endian ELF, has a zero entry point (Android refuses to
+     * exec those) or has no PT_INTERP segment.
+     */
+    private static String readElfInterpreter(File file) {
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            final byte[] ident = new byte[16];
+            in.readFully(ident);
+            if (ident[0] != 0x7f || ident[1] != 'E' || ident[2] != 'L' || ident[3] != 'F'
+                    || ident[5] != 1 || (ident[4] != 1 && ident[4] != 2)) return null;
+            final boolean elf64 = ident[4] == 2;
+
+            final byte[] header = new byte[elf64 ? 64 : 52];
+            in.seek(0);
+            in.readFully(header);
+            final long entry = elf64 ? readLongLE(header, 0x18) : readIntLE(header, 0x18) & 0xffffffffL;
+            final long programHeadersOffset = elf64
+                ? readLongLE(header, 0x20) : readIntLE(header, 0x1C) & 0xffffffffL;
+            final int headerSize = elf64 ? readShortLE(header, 0x36) : readShortLE(header, 0x2A);
+            final int headerCount = elf64 ? readShortLE(header, 0x38) : readShortLE(header, 0x2C);
+            if (entry == 0 || headerSize <= 0) return null;
+
+            final byte[] programHeader = new byte[headerSize];
+            for (int index = 0; index < headerCount; index++) {
+                in.seek(programHeadersOffset + (long) index * headerSize);
+                in.readFully(programHeader);
+                if (readIntLE(programHeader, 0) != 3) continue; // PT_INTERP
+                final long stringOffset = elf64
+                    ? readLongLE(programHeader, 8) : readIntLE(programHeader, 4) & 0xffffffffL;
+                final long stringLength = elf64
+                    ? readLongLE(programHeader, 32) : readIntLE(programHeader, 16) & 0xffffffffL;
+                if (stringLength <= 0 || stringLength > 512) return null;
+                final byte[] path = new byte[(int) stringLength];
+                in.seek(stringOffset);
+                in.readFully(path);
+                int end = 0;
+                while (end < path.length && path[end] != 0) end++;
+                return new String(path, 0, end, "UTF-8").trim();
+            }
+            return null;
+        } catch (Exception e) {
+            Logger.logErrorExtended(LOG_TAG, "Failed to read the ELF headers of " + file + ": " + e);
+            return null;
+        }
+    }
+
+    private static int readShortLE(byte[] source, int offset) {
+        return (source[offset] & 0xff) | ((source[offset + 1] & 0xff) << 8);
+    }
+
+    private static int readIntLE(byte[] source, int offset) {
+        return (source[offset] & 0xff) | ((source[offset + 1] & 0xff) << 8)
+            | ((source[offset + 2] & 0xff) << 16) | ((source[offset + 3] & 0xff) << 24);
+    }
+
+    private static long readLongLE(byte[] source, int offset) {
+        return (readIntLE(source, offset) & 0xffffffffL)
+            | ((long) readIntLE(source, offset + 4) << 32);
     }
 
     private static String readTextFile(File file) throws IOException {

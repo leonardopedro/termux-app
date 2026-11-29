@@ -159,6 +159,17 @@ mkdir -p "$BUILD_DIR/src"
 
 mkdir -p "$ASSET_ROOT"
 
+# Rebuilding the same source with the same toolchain must produce byte-identical
+# binaries; a silent difference means something in the build (paths, timestamps,
+# hash iteration) leaked into the output. The ledger lives under build/ so it is
+# never committed, and the fingerprint makes an intentional toolchain change a
+# new baseline instead of a false alarm.
+REPRO_LEDGER="$BUILD_DIR/repro-hashes.txt"
+SOURCE_SHA="$(cd "$HERDR_DIR" && git rev-parse HEAD)"
+NDK_ID="$(basename "$NDK")"
+RUSTC_VERSION="$(rustup run "$CHANNEL" rustc --version | tr -s ' ')"
+REPRO_FAILURES=0
+
 for abi in "${ABIS[@]}"; do
     read -r RUST_TARGET ZIG_TARGET CLANG_ARCH LINKER <<<"$(abi_targets "$abi")"
 
@@ -178,6 +189,31 @@ for abi in "${ABIS[@]}"; do
         bash -c 'cd "$0" && rustup run "$1" cargo build --release --target "$2"' \
         "$BUILD_DIR/src" "$CHANNEL" "$RUST_TARGET"
 
+    BINARY_SHA="$(sha256sum "$BUILD_DIR/target/$RUST_TARGET/release/herdr" | cut -d' ' -f1)"
+    FINGERPRINT="$VERSION $SOURCE_SHA $NDK_ID api$ANDROID_API $RUSTC_VERSION"
+    PREVIOUS_SHA="$(awk -v abi="$abi" -v fp="$FINGERPRINT" \
+        '$1 == abi && index($0, "\t" fp "\t") { print $NF }' "$REPRO_LEDGER" 2>/dev/null || true)"
+    if [ -n "$PREVIOUS_SHA" ] && [ "$PREVIOUS_SHA" != "$BINARY_SHA" ]; then
+        echo "error: [$abi] rebuilt binary differs from the previous build of" >&2
+        echo "       the same source and toolchain" >&2
+        echo "       previous: $PREVIOUS_SHA" >&2
+        echo "       current:  $BINARY_SHA" >&2
+        REPRO_FAILURES=$((REPRO_FAILURES + 1))
+    elif [ -n "$PREVIOUS_SHA" ]; then
+        echo "    reproducible: same sha256 as the previous build ($BINARY_SHA)"
+    else
+        echo "    build fingerprint recorded for future reproducibility checks"
+    fi
+
+    # Keep the old baseline on a mismatch, so the failure repeats until it is
+    # investigated instead of being papered over by the next build.
+    if [ -z "$PREVIOUS_SHA" ] || [ "$PREVIOUS_SHA" = "$BINARY_SHA" ]; then
+        touch "$REPRO_LEDGER"
+        awk -v abi="$abi" -v line="$abi\t$FINGERPRINT\t$BINARY_SHA" \
+            '$1 != abi { print } END { print line }' "$REPRO_LEDGER" > "$REPRO_LEDGER.tmp"
+        mv "$REPRO_LEDGER.tmp" "$REPRO_LEDGER"
+    fi
+
     mkdir -p "$ASSET_ROOT/$abi"
     install -m 755 "$BUILD_DIR/target/$RUST_TARGET/release/herdr" "$ASSET_ROOT/$abi/herdr"
     # The marker the installer compares against must change whenever the binary
@@ -194,3 +230,8 @@ done
 echo "==> Staged herdr at app/src/main/assets/herdr/{$(IFS=,; echo "${ABIS[*]}")}/herdr"
 echo "    Rebuild the APK; the app installs the asset matching the device ABI to"
 echo "    \$PREFIX/bin/herdr."
+
+if [ "$REPRO_FAILURES" -ne 0 ]; then
+    echo "error: $REPRO_FAILURES of ${#ABIS[@]} ABIs built non-deterministically" >&2
+    exit 3
+fi
