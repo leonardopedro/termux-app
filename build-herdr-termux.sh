@@ -12,14 +12,13 @@
 # binary crashes in the second relocation pass). So each ABI is built against
 # the Android NDK for *-linux-android*, producing a normal bionic PIE.
 #
-# ABIs: arm64-v8a and x86_64. They are linked against the NDK's API 24 stubs:
-# herdr needs preadv64/openpty, which bionic only exports from Android 7.0, so
-# the installer skips older devices.
+# ABIs: arm64-v8a, armeabi-v7a and x86_64. They are linked against the NDK's
+# API 24 stubs: herdr needs preadv64/openpty, which bionic only exports from
+# Android 7.0, so the installer skips older devices.
 #
-# There is no armeabi-v7a asset yet. The vendored libghostty-vt does build for
-# arm-linux-androideabi, but crates/ghostty-vt/src/bindings.rs is a checked-in
-# bindgen output with 64-bit struct layouts and "size of X" assertions, so a
-# 32-bit build fails at compile time and would need regenerated bindings.
+# patches/herdr-armv7.patch makes the 32-bit build work: it maps the Rust
+# armv7 target to zig's arm-linux-androideabi and teaches the checked-in
+# bindgen output in crates/ghostty-vt/src/bindings.rs the 32-bit struct sizes.
 #
 # herdr itself does not target Android yet, and its vendored libghostty-vt only
 # knows glibc/musl/darwin/windows targets. patches/herdr-android-port.patch adds
@@ -35,9 +34,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 HERDR_DIR="${HERDR_DIR:-$SCRIPT_DIR/../herdr}"
 ASSET_ROOT="$SCRIPT_DIR/app/src/main/assets/herdr"
 BUILD_DIR="$SCRIPT_DIR/build/herdr-android"
-HERDR_ABIS="${HERDR_ABIS:-arm64-v8a x86_64}"
+HERDR_ABIS="${HERDR_ABIS:-arm64-v8a armeabi-v7a x86_64}"
 ANDROID_API="${ANDROID_API:-24}"
 PORT_PATCH="$SCRIPT_DIR/patches/herdr-android-port.patch"
+ARMV7_PATCH="$SCRIPT_DIR/patches/herdr-armv7.patch"
 
 [ -f "$HERDR_DIR/Cargo.toml" ] || {
     echo "error: no herdr checkout at $HERDR_DIR (set HERDR_DIR)" >&2
@@ -45,6 +45,10 @@ PORT_PATCH="$SCRIPT_DIR/patches/herdr-android-port.patch"
 }
 [ -f "$PORT_PATCH" ] || {
     echo "error: missing $PORT_PATCH" >&2
+    exit 1
+}
+[ -f "$ARMV7_PATCH" ] || {
+    echo "error: missing $ARMV7_PATCH" >&2
     exit 1
 }
 command -v rustup >/dev/null || {
@@ -63,19 +67,25 @@ CHANNEL="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$HERDR_DIR/rust-toolchain.toml")
 }
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$HERDR_DIR/Cargo.toml" | head -n1)"
 
-# ABI -> "rust target zig target clang arch"
+# ABI -> "rust target ndk lib triple clang arch dynamic linker"
+# The NDK spells the 32-bit ARM lib dir arm-linux-androideabi, and 32-bit
+# binaries load through /system/bin/linker rather than linker64.
 abi_targets() {
     case "$1" in
-        arm64-v8a) echo "aarch64-linux-android aarch64-linux-android aarch64" ;;
-        x86_64)    echo "x86_64-linux-android x86_64-linux-android x86_64" ;;
-        *)         return 1 ;;
+        arm64-v8a)
+            echo "aarch64-linux-android aarch64-linux-android aarch64 /system/bin/linker64" ;;
+        armeabi-v7a)
+            echo "armv7-linux-androideabi arm-linux-androideabi arm /system/bin/linker" ;;
+        x86_64)
+            echo "x86_64-linux-android x86_64-linux-android x86_64 /system/bin/linker64" ;;
+        *) return 1 ;;
     esac
 }
 
 ABIS=()
 for abi in $HERDR_ABIS; do
     abi_targets "$abi" >/dev/null || {
-        echo "error: unsupported ABI '$abi' (supported: arm64-v8a, x86_64)" >&2
+        echo "error: unsupported ABI '$abi' (supported: arm64-v8a, armeabi-v7a, x86_64)" >&2
         exit 2
     }
     ABIS+=("$abi")
@@ -117,7 +127,7 @@ echo "    $NDK"
 # runs natively on any host. It needs the NDK sysroot, the API stub libs, and
 # clang's builtins (for libunwind), plus the bionic interpreter that makes the
 # result a normal Android executable.
-lld_link_args() { # <android triple> <clang arch>
+lld_link_args() { # <ndk lib triple> <clang arch> <dynamic linker>
     local libdir="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$1"
     local clang_lib
     clang_lib="$(ls -d "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/lib/linux/$2 2>/dev/null | tail -n1)"
@@ -134,7 +144,7 @@ lld_link_args() { # <android triple> <clang arch>
     }
     printf '%s' "-C linker=rust-lld \
 -C link-arg=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot \
--C link-arg=--dynamic-linker=/system/bin/linker64 \
+-C link-arg=--dynamic-linker=$3 \
 -C link-arg=-L$crtdir -C link-arg=-L$libdir -C link-arg=-L$clang_lib \
 -C link-arg=$crtdir/crtbegin_dynamic.o -C link-arg=$crtdir/crt_pad_segment.o \
 -C link-arg=$crtdir/crtend_android.o"
@@ -145,11 +155,12 @@ rm -rf "$BUILD_DIR/src"
 mkdir -p "$BUILD_DIR/src"
 (cd "$HERDR_DIR" && git archive HEAD) | tar -x -C "$BUILD_DIR/src"
 (cd "$BUILD_DIR/src" && patch -p1 --batch --silent < "$PORT_PATCH")
+(cd "$BUILD_DIR/src" && patch -p1 --batch --silent < "$ARMV7_PATCH")
 
 mkdir -p "$ASSET_ROOT"
 
 for abi in "${ABIS[@]}"; do
-    read -r RUST_TARGET ZIG_TARGET CLANG_ARCH <<<"$(abi_targets "$abi")"
+    read -r RUST_TARGET ZIG_TARGET CLANG_ARCH LINKER <<<"$(abi_targets "$abi")"
 
     echo "==> [$abi] Installing Rust $CHANNEL with the $RUST_TARGET std"
     rustup toolchain install "$CHANNEL" --profile minimal --target "$RUST_TARGET" >/dev/null
@@ -161,7 +172,7 @@ for abi in "${ABIS[@]}"; do
         ANDROID_NDK_HOME="$NDK" \
         ANDROID_NDK_ROOT="$NDK" \
         "CARGO_TARGET_${TARGET_ENV}_LINKER=rust-lld" \
-        RUSTFLAGS="$(lld_link_args "$ZIG_TARGET" "$CLANG_ARCH")" \
+        RUSTFLAGS="$(lld_link_args "$ZIG_TARGET" "$CLANG_ARCH" "$LINKER")" \
         CARGO_TARGET_DIR="$BUILD_DIR/target" \
         PATH="$HOST_CC_BIN:$PATH" \
         bash -c 'cd "$0" && rustup run "$1" cargo build --release --target "$2"' \

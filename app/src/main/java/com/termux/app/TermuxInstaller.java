@@ -283,8 +283,8 @@ final class TermuxInstaller {
             }
 
             // Assets are staged per ABI: herdr/<abi>/herdr. Pick the first ABI the
-            // device reports and the APK actually ships; devices whose only ABIs
-            // are unstaged (e.g. armeabi-v7a) keep no bundled herdr.
+            // device reports and the APK actually ships; devices whose ABIs the
+            // APK does not stage (e.g. a 32-bit x86 device) keep no bundled herdr.
             final java.util.Set<String> staged = new java.util.HashSet<>(
                 java.util.Arrays.asList(context.getAssets().list(BUNDLED_ASSET_DIR)));
             String abi = null;

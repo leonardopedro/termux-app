@@ -249,11 +249,63 @@ afterEvaluate {
 
 // The APK bundles herdr as per-ABI assets staged by ./build-herdr-termux.sh.
 // Fail before the build packs an APK that would install without a working herdr.
-def bundledHerdrAbis = ["arm64-v8a", "x86_64"]
+def bundledHerdrAbis = ["arm64-v8a", "armeabi-v7a", "x86_64"]
+
+/**
+ * Reads the ELF program headers of a staged herdr binary.
+ *
+ * Android loads executables through the dynamic linker, so a binary without
+ * PT_INTERP (a static PIE) or with a zero entry point is not runnable there even
+ * though it is a valid ELF. Handles both ELF32 (armeabi-v7a) and ELF64 assets.
+ * Returns [entry, interpreter] where interpreter is null when the asset has no
+ * PT_INTERP.
+ */
+def readElfExecutableInfo(File elf) {
+    def randomAccessFile = new RandomAccessFile(elf, "r")
+    try {
+        def ident = new byte[16]
+        randomAccessFile.readFully(ident)
+        if ((ident[0] & 0xff) != 0x7f || ident[1] != (byte) 'E' || ident[2] != (byte) 'L' ||
+                ident[3] != (byte) 'F' || ident[5] != 1 || (ident[4] != 1 && ident[4] != 2)) {
+            throw new GradleException("Bundled herdr asset ${elf.name} is not a little-endian ELF")
+        }
+        def elf64 = ident[4] == 2
+        // Every field is little-endian, so parse the fixed header through a
+        // ByteBuffer rather than DataInput's big-endian reads.
+        randomAccessFile.seek(0)
+        def elfHeader = new byte[elf64 ? 64 : 52]
+        randomAccessFile.readFully(elfHeader)
+        def headerBuffer = java.nio.ByteBuffer.wrap(elfHeader).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        def entry = elf64 ? headerBuffer.getLong(0x18) : (headerBuffer.getInt(0x18) & 0xffffffffL)
+        def programHeadersOffset = elf64 ? headerBuffer.getLong(0x20)
+            : (headerBuffer.getInt(0x1C) & 0xffffffffL)
+        def headerSize = (elf64 ? headerBuffer.getShort(0x36) : headerBuffer.getShort(0x2A)) & 0xffff
+        def headerCount = (elf64 ? headerBuffer.getShort(0x38) : headerBuffer.getShort(0x2C)) & 0xffff
+
+        String interpreter = null
+        def header = new byte[headerSize]
+        for (int index = 0; index < headerCount; index++) {
+            randomAccessFile.seek(programHeadersOffset + (long) index * headerSize)
+            randomAccessFile.readFully(header)
+            def buffer = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            if (buffer.getInt(0) != 3) continue // PT_INTERP
+            def stringOffset = elf64 ? buffer.getLong(8) : (buffer.getInt(4) & 0xffffffffL)
+            def stringLength = elf64 ? buffer.getLong(32) : (buffer.getInt(16) & 0xffffffffL)
+            def path = new byte[(int) stringLength]
+            randomAccessFile.seek(stringOffset)
+            randomAccessFile.readFully(path)
+            interpreter = new String(path, "UTF-8").replace("\u0000", "").trim()
+            break
+        }
+        return [entry, interpreter]
+    } finally {
+        randomAccessFile.close()
+    }
+}
 
 tasks.register("verifyBundledHerdr") {
     group = "verification"
-    description = "Checks that the bundled herdr assets have been staged"
+    description = "Checks that the bundled herdr assets are staged and runnable"
     doLast {
         def missing = bundledHerdrAbis.findAll {
             !project.file("src/main/assets/herdr/${it}/herdr").isFile()
@@ -261,6 +313,18 @@ tasks.register("verifyBundledHerdr") {
         if (!missing.isEmpty()) {
             throw new GradleException("Bundled herdr assets are missing for ${missing.join(', ')}. " +
                 "Run ./build-herdr-termux.sh before building the APK.")
+        }
+        def unrunnable = []
+        bundledHerdrAbis.each { abi ->
+            def elf = project.file("src/main/assets/herdr/${abi}/herdr")
+            def (entry, interpreter) = readElfExecutableInfo(elf)
+            if (entry == 0L || interpreter == null) {
+                unrunnable << "${abi} (entry=${entry}, interpreter=${interpreter})"
+            }
+        }
+        if (!unrunnable.isEmpty()) {
+            throw new GradleException("Bundled herdr assets without PT_INTERP or a valid entry point: " +
+                "${unrunnable.join(', ')}. Android cannot execute them; re-stage with ./build-herdr-termux.sh.")
         }
     }
 }
