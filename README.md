@@ -135,6 +135,30 @@ check that does pass here: it asserts bionic's linker accepted the asset and
 resolved its libraries (`libc`, `libc++`, `libm`, `libnetd_client`) without
 expecting `main` to run, and fails if the loader rejects the ELF.
 
+`./run-herdr-armv7-vm.sh` is the route that actually executes the asset. bionic
+needs a kernel, not Android, so it boots Alpine's armv7 kernel and minirootfs in
+an initramfs under `qemu-system-arm` (native, no box64), with the image's
+`/system/bin/linker` and `/system/lib` copied in from `build/android32-sdk/root32`.
+The kernel resolves the asset's `PT_INTERP` the way a device would, and the
+script asserts the run prints `herdr <version>` and exits 0:
+
+```console
+$ ./run-herdr-armv7-vm.sh
+==> Booting the armv7 kernel and running the asset
+=== kernel ===
+armv7l
+=== run ===
+WARNING: linker: /herdr: unsupported flags DT_FLAGS_1=0x8000001
+herdr 0.9.5
+=== exit: 0 ===
+PASS: the armeabi-v7a asset ran on Linux 6.12 armv7l and printed 'herdr 0.9.5'
+```
+
+It downloads the Alpine kernel and minirootfs (~11MB) once into
+`build/herdr-armv7-vm/`; `scripts/daily-check.sh` runs it after the build and
+the loader smoke test, so the 32-bit asset is executed every day rather than
+merely loaded.
+
 Google's current emulator is not an alternative: the reachable SDK repositories
 offer no `emulator` package at all, and 37.4.2 fetched by hand from Google's
 `repository2-3.xml` rejects the image with `CPU Architecture 'arm' is not
@@ -147,10 +171,10 @@ arguments `ipv6.disable=1 nosmp` (without them the goldfish 3.4 kernel panics in
 `inet6_init`). It then brings up arm32 Android — init parsing rc files, ueventd,
 netd, bootanim, healthd — and appears in `adb devices` as `emulator-5554`, but
 the guest kernel panics nondeterministically under nested TCG (in
-`addrconf_init`, `do_fork`, `vm_munmap`) before herdr can be pushed and run. A
-host with `CONFIG_COMPAT` or a real 32-bit device is what can actually execute
-this asset; the device used for the other checks reports
-`ro.product.cpu.abilist32` as empty.
+`addrconf_init`, `do_fork`, `vm_munmap`, and in the kernel's own `ldrex`/`strex`
+sequences) before herdr can be pushed and run, so the VM above is used instead.
+The one physical device this work had access to reports
+`ro.product.cpu.abilist32` as empty, so it cannot run the 32-bit asset either.
 
 ### Installing on Android for a Teenager (F-Droid + Parental Lockdown)
 

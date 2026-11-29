@@ -42,10 +42,15 @@
 # files, starts ueventd, netd, ril-daemon, bootanim, healthd, and the emulator
 # is briefly visible to adb as emulator-5554 on port 5555. It is not yet usable:
 # the goldfish kernel panics nondeterministically under nested TCG (seen in
-# addrconf_init, do_fork and vm_munmap, with 512M and 2G RAM alike), which kills
-# adb before herdr can be pushed and run. A real 32-bit device remains the
-# reliable way to execute the armeabi-v7a asset; the one device this work had
-# access to reports `ro.product.cpu.abilist32` as empty.
+# addrconf_init, do_fork and vm_munmap, with 512M and 2G RAM alike, and in the
+# kernel's own ldrex/strex sequences with `-cpu cortex-a9`), which kills adb
+# before herdr can be pushed and run. Varying the CPU and single-stepping TCG do
+# not help: single-step is too slow to finish a boot.
+#
+# TO ACTUALLY RUN the armeabi-v7a asset, use ./run-herdr-armv7-vm.sh: it boots a
+# mainline armv7 kernel in an initramfs under qemu-system-arm and executes the
+# asset there (bionic needs a kernel, not Android), asserting the version it
+# prints. This script remains as the Android-image route and its smoke check.
 #
 # Usage: ./run-herdr-android32.sh [--rebuild-env] [--smoke] [-- extra herdr args]
 #
