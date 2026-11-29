@@ -25,17 +25,27 @@
 #
 # Arm32 guests only ever ran on the long-removed classic engine, so I also tried
 # emulator 26.1.4 (build 4266726, the last with `-engine classic`, and it does
-# ship emulator64-arm). Under box64 it starts, but refuses the hand-built AVD:
+# ship emulator64-arm). Getting it to start needs three things beyond the host
+# libraries (X11, pulse, NSS, libdrm, libGL, zlib under box64):
 #
-#     PANIC: Broken AVD system path. Check your ANDROID_SDK_ROOT value [...]
+#   1. a registered `emulator` package. The repositories offer none, so write
+#      emulator/package.xml by hand, reusing the ns5:genericDetailsType schema
+#      of the cmdline-tools package; sdkmanager then lists it.
+#   2. a platform-tools/ directory in the SDK root. The classic engine validates
+#      the root with it and otherwise aborts with
+#      "PANIC: Broken AVD system path. Check your ANDROID_SDK_ROOT value [...]"
+#      even when image.sysdir.1 is correct. With both, avdmanager creates the AVD.
+#   3. `-engine classic` plus `-qemu -append ... ipv6.disable=1 nosmp`: without
+#      them the goldfish 3.4 kernel panics in inet6_init on this TCG.
 #
-# with both the system-images/... and the older platforms/android-24/images/
-# layouts, and avdmanager cannot build one instead because the SDK repositories
-# offer no emulator package to register. Running the emulator would also need a
-# host stack of X11, pulse, NSS, libdrm and friends under box64, and would then
-# be qemu-in-box64 nesting. A real 32-bit device is the only practical way to
-# execute the armeabi-v7a asset; the one device this work had access to reports
-# `ro.product.cpu.abilist32` as empty.
+# With all of that the guest really boots arm32 Android: init parses its rc
+# files, starts ueventd, netd, ril-daemon, bootanim, healthd, and the emulator
+# is briefly visible to adb as emulator-5554 on port 5555. It is not yet usable:
+# the goldfish kernel panics nondeterministically under nested TCG (seen in
+# addrconf_init, do_fork and vm_munmap, with 512M and 2G RAM alike), which kills
+# adb before herdr can be pushed and run. A real 32-bit device remains the
+# reliable way to execute the armeabi-v7a asset; the one device this work had
+# access to reports `ro.product.cpu.abilist32` as empty.
 #
 # Usage: ./run-herdr-android32.sh [--rebuild-env] [--smoke] [-- extra herdr args]
 #

@@ -135,12 +135,21 @@ check that does pass here: it asserts bionic's linker accepted the asset and
 resolved its libraries (`libc`, `libc++`, `libm`, `libnetd_client`) without
 expecting `main` to run, and fails if the loader rejects the ELF.
 
-Google's emulator is not an alternative: the reachable SDK repositories offer no
-`emulator` package at all, and the current one fetched by hand from Google's
-`repository2-3.xml` (37.4.2) rejects the image with `CPU Architecture 'arm' is
-not supported by the QEMU2 emulator` — arm32 guests only ever ran on its removed
-classic engine. A host with `CONFIG_COMPAT` or a real 32-bit device is what can
-actually execute this asset; the device used for the other checks reports
+Google's current emulator is not an alternative: the reachable SDK repositories
+offer no `emulator` package at all, and 37.4.2 fetched by hand from Google's
+`repository2-3.xml` rejects the image with `CPU Architecture 'arm' is not
+supported by the QEMU2 emulator` — arm32 guests only ran on the removed classic
+engine. Emulator 26.1.4 (build 4266726) still has it and does boot the image: it
+needs a hand-written `emulator/package.xml` (the generic-details schema of the
+cmdline-tools package) for `avdmanager` to build the AVD, a `platform-tools/`
+directory in the SDK root for the classic engine's root check, and the kernel
+arguments `ipv6.disable=1 nosmp` (without them the goldfish 3.4 kernel panics in
+`inet6_init`). It then brings up arm32 Android — init parsing rc files, ueventd,
+netd, bootanim, healthd — and appears in `adb devices` as `emulator-5554`, but
+the guest kernel panics nondeterministically under nested TCG (in
+`addrconf_init`, `do_fork`, `vm_munmap`) before herdr can be pushed and run. A
+host with `CONFIG_COMPAT` or a real 32-bit device is what can actually execute
+this asset; the device used for the other checks reports
 `ro.product.cpu.abilist32` as empty.
 
 ### Installing on Android for a Teenager (F-Droid + Parental Lockdown)
