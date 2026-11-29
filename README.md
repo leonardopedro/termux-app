@@ -119,6 +119,20 @@ herdr
 herdr runs inside a Termux terminal figure: the document keeps hosting one figure
 per session, and herdr's own splits stay inside that figure's terminal buffer.
 
+#### Running the 32-bit asset
+
+`./run-herdr-android32.sh` provisions a 32-bit Android environment (the API 24
+`armeabi-v7a` system image, extracted to `build/android32-sdk/root32`) and runs
+the staged armv7 asset through qemu-arm, for checking the 32-bit asset without a
+32-bit device. `--rebuild-env` re-downloads and re-extracts the image.
+
+It does not complete on an aarch64 host whose kernel has no 32-bit ARM support:
+that kernel rejects `personality(PER_LINUX32)`, which bionic treats as fatal (a
+shim in `scripts/fakepers.c` gets past that), and bionic then deadlocks in its
+startup under qemu-user, so herdr is loaded and never reaches `main`. The script
+reports the timeout instead of pretending the run succeeded; a host with
+`CONFIG_COMPAT`, or a 32-bit device, is needed to actually execute it.
+
 ### Installing on Android for a Teenager (F-Droid + Parental Lockdown)
 
 This guide assumes the app is published on F-Droid and starts from a standard Android phone or tablet (parent present to set private PINs):
